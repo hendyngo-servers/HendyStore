@@ -103,7 +103,22 @@ function request_hostname(string $host): string {
 function app_request_host_is_allowed(string $host): bool {
     $configured = trim((string)env_value('APP_ALLOWED_HOSTS', ''));
     if ($configured === '') {
-        return true;
+        // Production trusts only the Render-managed hostname unless an
+        // explicit custom-host allowlist is configured.
+        if (env_value('APP_ENV', 'development') !== 'production') return true;
+        $renderUrl = trim((string)env_value('RENDER_EXTERNAL_URL', ''));
+        if ($renderUrl !== '') {
+            $parts = parse_url($renderUrl);
+            $renderHost = strtolower((string)($parts['host'] ?? ''));
+            return $renderHost !== '' && $hostname === $renderHost;
+        }
+        $canonical = trim((string)env_value('APP_URL', ''));
+        if ($canonical !== '' && strtolower($canonical) !== 'auto') {
+            $parts = parse_url($canonical);
+            $canonicalHost = strtolower((string)($parts['host'] ?? ''));
+            return $canonicalHost !== '' && $hostname === $canonicalHost;
+        }
+        return false;
     }
 
     $hostname = request_hostname($host);
@@ -499,6 +514,52 @@ function initialize_schema(PDO $db, string $driver): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     } else {
         throw new RuntimeException('Unsupported database driver.');
+    }
+    // Additive device registry for Library & devices. Existing customer,
+    // product, download and session rows remain unchanged.
+    if ($driver === 'pgsql') {
+        $db->exec("CREATE TABLE IF NOT EXISTS user_devices (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_key VARCHAR(64) NOT NULL,
+            device_name VARCHAR(120) NOT NULL,
+            platform VARCHAR(40) NOT NULL,
+            user_agent VARCHAR(500) NOT NULL DEFAULT '',
+            created_at TIMESTAMP NOT NULL,
+            last_seen_at TIMESTAMP NOT NULL,
+            revoked_at TIMESTAMP NULL,
+            UNIQUE(user_id, device_key)
+        )");
+        $db->exec('CREATE INDEX IF NOT EXISTS idx_user_devices_user_active ON user_devices(user_id, revoked_at, last_seen_at)');
+    } elseif ($driver === 'sqlite') {
+        $db->exec("CREATE TABLE IF NOT EXISTS user_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_key TEXT NOT NULL,
+            device_name TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            user_agent TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            revoked_at TEXT NULL,
+            UNIQUE(user_id, device_key)
+        )");
+        $db->exec('CREATE INDEX IF NOT EXISTS idx_user_devices_user_active ON user_devices(user_id, revoked_at, last_seen_at)');
+    } elseif ($driver === 'mysql') {
+        $db->exec("CREATE TABLE IF NOT EXISTS user_devices (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT UNSIGNED NOT NULL,
+            device_key VARCHAR(64) NOT NULL,
+            device_name VARCHAR(120) NOT NULL,
+            platform VARCHAR(40) NOT NULL,
+            user_agent VARCHAR(500) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            last_seen_at DATETIME NOT NULL,
+            revoked_at DATETIME NULL,
+            UNIQUE KEY uq_user_devices_key(user_id, device_key),
+            INDEX idx_user_devices_user_active(user_id, revoked_at, last_seen_at),
+            CONSTRAINT fk_user_devices_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     }
     migrate_legacy_demo_products($db);
 }
@@ -1108,6 +1169,126 @@ function validate_product_input(array $input): array {
         ':featured'=>!empty($input['featured'])?1:0,':status'=>$status
     ];
 }
+function device_platform_patterns(string $device): array {
+    $map = [
+        'windows' => ['windows', 'win32', 'win64', 'msix', 'appx', 'google play games pc', 'google play games on pc', 'google play games trên pc', 'pc'],
+        'android' => ['android', 'apk', 'google play'],
+        'ios' => ['ios', 'iphone', 'ipad', 'app store', 'ipa'],
+        'macos' => ['macos', 'mac os', 'macintosh', 'dmg', 'pkg'],
+        'linux' => ['linux', 'deb', 'rpm', 'appimage'],
+        'web' => ['web', 'browser', 'pwa'],
+    ];
+    return $map[strtolower(trim($device))] ?? [];
+}
+function device_platform_sql(string $device, array &$params): ?string {
+    $patterns = device_platform_patterns($device);
+    if (!$patterns) return null;
+    $parts = [];
+    foreach ($patterns as $index => $pattern) {
+        $key = ':device_platform_' . $index;
+        $parts[] = 'LOWER(platform) LIKE ' . $key;
+        $params[$key] = '%' . strtolower($pattern) . '%';
+    }
+    return '(' . implode(' OR ', $parts) . ')';
+}
+
+function default_site_layout(): array {
+    return [
+        'heroEyebrow' => 'HENDY STORE PICKS',
+        'heroTitle' => 'Khám phá ứng dụng làm nên khác biệt.',
+        'heroDescription' => 'Những công cụ hữu ích, ứng dụng sáng tạo và trò chơi thú vị — được tuyển chọn trong một không gian duy nhất.',
+        'heroCtaLabel' => 'Khám phá ngay',
+        'heroImage' => '',
+        'bannerTitle' => 'Mỗi ngày một khám phá mới.',
+        'bannerDescription' => 'Quay lại để cập nhật những ứng dụng và trò chơi mới nhất.',
+        'bannerImage' => '',
+        'showFeatured' => true,
+        'showBanner' => true,
+    ];
+}
+function load_site_layout(PDO $db): array {
+    $defaults = default_site_layout();
+    $query = $db->prepare('SELECT meta_value FROM app_meta WHERE meta_key = :key LIMIT 1');
+    $query->execute([':key' => 'site_layout_json']);
+    $stored = $query->fetchColumn();
+    $decoded = is_string($stored) ? json_decode($stored, true) : null;
+    if (!is_array($decoded)) return $defaults;
+    foreach (['heroEyebrow'=>80, 'heroTitle'=>180, 'heroDescription'=>500, 'heroCtaLabel'=>60, 'bannerTitle'=>180, 'bannerDescription'=>400] as $key=>$max) {
+        if (isset($decoded[$key]) && is_string($decoded[$key])) {
+            $defaults[$key] = mb_substr_safe(trim(strip_tags($decoded[$key])), $max);
+        }
+    }
+    foreach (['heroImage','bannerImage'] as $key) {
+        if (isset($decoded[$key]) && is_string($decoded[$key])) {
+            $value = trim($decoded[$key]);
+            if ($value === '' || str_starts_with($value, 'media:') || preg_match('#^https://#i', $value) || str_starts_with($value, 'images/')) {
+                $defaults[$key] = $value;
+            }
+        }
+    }
+    $defaults['showFeatured'] = !array_key_exists('showFeatured', $decoded) || (bool)$decoded['showFeatured'];
+    $defaults['showBanner'] = !array_key_exists('showBanner', $decoded) || (bool)$decoded['showBanner'];
+    return $defaults;
+}
+function save_site_layout(PDO $db, array $input): array {
+    $current = load_site_layout($db);
+    foreach (['heroEyebrow'=>80, 'heroTitle'=>180, 'heroDescription'=>500, 'heroCtaLabel'=>60, 'bannerTitle'=>180, 'bannerDescription'=>400] as $key=>$max) {
+        if (array_key_exists($key, $input)) {
+            $value = mb_substr_safe(trim(strip_tags((string)$input[$key])), $max);
+            if (in_array($key, ['heroTitle','heroDescription','bannerTitle'], true) && $value === '') {
+                json_response(['ok'=>false,'error'=>'Tiêu đề và mô tả chính không được để trống.'],422);
+            }
+            $current[$key] = $value;
+        }
+    }
+    foreach (['heroImage','bannerImage'] as $key) {
+        if (array_key_exists($key, $input)) {
+            $value = trim((string)$input[$key]);
+            if ($value === '') $current[$key] = '';
+            else $current[$key] = validate_asset_reference($value);
+        }
+    }
+    foreach (['showFeatured','showBanner'] as $key) {
+        if (array_key_exists($key, $input)) $current[$key] = filter_var($input[$key], FILTER_VALIDATE_BOOLEAN);
+    }
+    $json = json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $sql = $driver === 'mysql'
+        ? 'INSERT INTO app_meta(meta_key,meta_value) VALUES(:key,:value) ON DUPLICATE KEY UPDATE meta_value=VALUES(meta_value)'
+        : 'INSERT INTO app_meta(meta_key,meta_value) VALUES(:key,:value) ON CONFLICT(meta_key) DO UPDATE SET meta_value=EXCLUDED.meta_value';
+    $stmt = $db->prepare($sql);
+    $stmt->execute([':key'=>'site_layout_json', ':value'=>$json]);
+    return $current;
+}
+
+function cdn_base_url(string $key): string {
+    $value = trim((string)env_value($key, ''));
+    if ($value === '') return '';
+    return validate_public_base_url($value, env_value('APP_ENV','development') === 'production', $key);
+}
+function public_static_asset_url(string $path): string {
+    $path = ltrim($path, '/');
+    if ($path === '' || str_contains($path, '..') || preg_match('/[^A-Za-z0-9._\\/-]/', $path)) return '/';
+    $base = cdn_base_url('STATIC_ASSET_BASE_URL');
+    return ($base !== '' ? $base : '') . '/' . $path;
+}
+function public_image_url(string $value, int $width = 360): string {
+    $value = trim($value);
+    if ($value === '') return public_static_asset_url('images/dummy.png');
+    if (str_starts_with($value, 'media:')) {
+        $token = substr($value, 6);
+        if (!valid_media_token($token)) return public_static_asset_url('images/dummy.png');
+        $base = cdn_base_url('IMAGE_CDN_BASE_URL');
+        $url = ($base !== '' ? $base : '') . '/api.php';
+        return $url . '?' . http_build_query([
+            'action'=>'media', 'file'=>$token, 'w'=>max(0,min(1600,$width)),
+            'fit'=>'scale-down', 'format'=>'auto'
+        ]);
+    }
+    if (preg_match('#^https://#i', $value) && filter_var($value, FILTER_VALIDATE_URL)) return $value;
+    return public_static_asset_url($value);
+}
+
 function present_product(array $p,bool $full=false): array {
     $url=(string)($p['download_url']??'');
     $out=['id'=>(int)$p['id'],'slug'=>$p['slug'],'title'=>$p['title'],'developer'=>$p['developer'],'category'=>$p['category'],
