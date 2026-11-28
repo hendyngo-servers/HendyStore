@@ -4,7 +4,7 @@ declare(strict_types=1);
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow">
 <title>Thư viện của tôi — HendyStore</title>
 <link rel="stylesheet" href="../g/fonts.css"><link rel="stylesheet" href="../css/custom.261126163517.css"><link rel="stylesheet" href="../features/storefront.css">
-<link rel="stylesheet" href="../features/material3.css"><script src="../assets-config.js.php" defer></script><script src="../js/neon-client.bundle.js" defer></script><script src="library.js" defer></script></head><body>
+<link rel="stylesheet" href="../features/material3.css"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"><script src="../assets-config.js.php" defer></script><script src="../js/neon-client.bundle.js" defer></script><script src="library.js" defer></script></head><body>
 <header class="site-header"><a class="brand" href="../"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span class="brand-name">Hendy <b>Store</b></span></a><nav class="main-nav"><a class="nav-link" href="../">Cửa hàng</a><a class="nav-link active" href="./">Thư viện</a></nav><div class="header-actions"><a class="account-button" href="../">← Cửa hàng</a></div></header>
 <main class="admin-shell">
 <div class="admin-top"><div><span class="section-kicker">YOUR STORE LIBRARY</span><h1>Thư viện của tôi</h1><p>Ứng dụng đã tải, phiên bản mới và lịch sử tải xuống.</p></div><span class="detail-tag" id="libraryIdentity">Đang tải…</span></div>
