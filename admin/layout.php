@@ -19,13 +19,13 @@ if (!$user || ($user['role'] ?? '') !== 'admin') {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Thiết kế bố cục — Hendy Store</title>
-<link rel="stylesheet" href="../g/fonts.css"><link rel="stylesheet" href="../css/custom.261126163517.css"><link rel="stylesheet" href="../features/material3.css">
-<script src="../assets-config.js.php" defer></script><script src="layout.js" defer></script>
+<link rel="stylesheet" href="/g/fonts.css"><link rel="stylesheet" href="/css/custom.261126163517.css"><link rel="stylesheet" href="/features/material3.css">
+<script src="/assets-config.js.php" defer></script><script src="/admin/layout.js" defer></script>
 </head><body data-page="layout-editor">
 <header class="site-header">
-<a class="brand" href="../"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span class="brand-name">Hendy <b>Store</b></span></a>
-<nav class="main-nav"><a class="nav-link" href="../admin/">Quản trị</a><a class="nav-link active" href="./">Thiết kế bố cục</a></nav>
-<div class="header-actions"><a class="account-button" href="../" target="_blank" rel="noopener">Xem website ↗</a><a class="account-button" href="../admin/">← Admin</a></div>
+<a class="brand" href="/"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span class="brand-name">Hendy <b>Store</b></span></a>
+<nav class="main-nav"><a class="nav-link" href="/admin/">Quản trị</a><a class="nav-link active" href="./">Thiết kế bố cục</a></nav>
+<div class="header-actions"><a class="account-button" href="/" target="_blank" rel="noopener">Xem website ↗</a><a class="account-button" href="/admin/">← Admin</a></div>
 </header>
 <main class="admin-shell">
 <div class="admin-top"><div><span class="section-kicker">SITE EXPERIENCE · LAYOUT DESIGN</span><h1>Thiết kế trang chủ</h1><p>Thay đổi tiêu đề, mô tả và ảnh banner mà không cần sửa mã nguồn giao diện.</p></div><span class="detail-tag">ADMIN ONLY</span></div>
