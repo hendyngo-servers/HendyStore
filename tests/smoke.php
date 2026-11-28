@@ -18,7 +18,7 @@ $testDomainEnv = [
     'APP_ENV' => 'production',
     'APP_URL' => 'auto',
     'APP_AUTO_DETECT_DOMAINS' => 'true',
-    'APP_ALLOWED_HOSTS' => '',
+    'APP_ALLOWED_HOSTS' => 'store.example.test,*.hendystore.test',
     'TRUST_PROXY_HEADERS' => 'true',
     'RENDER_EXTERNAL_URL' => 'https://hendy-store.onrender.com',
 ];
@@ -67,12 +67,17 @@ foreach ($domainEnvBefore as $key => [$wasSet, $oldValue, $processValue]) {
 }
 $_SERVER = $serverBefore;
 
-// A production Render origin is trusted; an arbitrary forwarded hostname is not.
-$_ENV['APP_URL'] = 'auto';
-putenv('APP_URL=auto');
-$_ENV['APP_ALLOWED_HOSTS'] = '';
-putenv('APP_ALLOWED_HOSTS=');
+// A production Render origin is trusted; arbitrary forwarded hosts are not.
+foreach ([
+    'APP_ENV'=>'production',
+    'APP_URL'=>'auto',
+    'APP_AUTO_DETECT_DOMAINS'=>'true',
+    'APP_ALLOWED_HOSTS'=>'',
+    'TRUST_PROXY_HEADERS'=>'true',
+    'RENDER_EXTERNAL_URL'=>'https://hendy-store.onrender.com'
+] as $key=>$value) { $_ENV[$key]=$value; putenv($key.'='.$value); }
 $_SERVER['HTTP_X_FORWARDED_HOST'] = 'spoofed.example.test';
+$_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
 if (app_base_url() !== 'https://hendy-store.onrender.com') {
     throw new RuntimeException('Unlisted production hostname must fall back to Render.');
 }
@@ -81,6 +86,8 @@ if (!in_array('google play games pc', device_platform_patterns('windows'), true)
     || device_platform_patterns('unknown') !== []) {
     throw new RuntimeException('Device platform mapping is incomplete.');
 }
+$_ENV['APP_ENV']='development'; putenv('APP_ENV=development');
+$_SERVER = $serverBefore;
 
 $db=store_db();
 [$mysqlDsn, $mysqlUser, $mysqlPassword] = database_url_to_pdo('mysql://hendy_user:secret%40value@mysql.example.test:3306/hendy_store');
