@@ -35,52 +35,111 @@ async function proxyToPhp(request: Request, env: Env, ctx: ExecutionContext): Pr
   const rawOrigin = String(env.HENDY_API_ORIGIN || "");
   const origin = rawOrigin.endsWith("/") ? rawOrigin.slice(0, -1) : rawOrigin;
   if (!origin.startsWith("https://")) return json({ ok: false, error: "HENDY_API_ORIGIN must be an HTTPS origin." }, 503);
+
   const incoming = new URL(request.url);
   const target = new URL(origin + incoming.pathname + incoming.search);
+  const isAnonymous = !request.headers.has("Authorization") && !request.headers.has("Cookie");
   const isPublicCatalog = request.method === "GET"
     && incoming.pathname === "/api.php"
     && incoming.searchParams.get("action") === "products"
-    && !request.headers.has("Authorization")
-    && !request.headers.has("Cookie");
-  const cacheKey = "public-catalog:" + incoming.search;
-  if (isPublicCatalog && env.CACHE) {
-    const cached = await env.CACHE.get(cacheKey);
-    if (cached !== null) {
-      return new Response(cached, {
-        status: 200,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Cache-Control": "public, max-age=15, s-maxage=30",
-          "X-Content-Type-Options": "nosniff",
-          "X-Hendy-Edge-Cache": "HIT"
-        }
-      });
+    && isAnonymous;
+  const mediaToken = incoming.searchParams.get("file") || "";
+  const isPublicMedia = request.method === "GET"
+    && incoming.pathname === "/api.php"
+    && incoming.searchParams.get("action") === "media"
+    && /^[a-f0-9]{32}\.(?:jpg|jpeg|png|webp)$/i.test(mediaToken)
+    && isAnonymous;
+  const isStaticAsset = request.method === "GET"
+    && isAnonymous
+    && /\.(?:css|js|mjs|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf)$/i.test(incoming.pathname)
+    && !incoming.pathname.startsWith("/admin/")
+    && !incoming.pathname.startsWith("/developer/");
+  const isEdgeCacheable = isPublicMedia || isStaticAsset;
+  const imageWidth = Math.max(0, Math.min(1600, Number.parseInt(incoming.searchParams.get("w") || "0", 10) || 0));
+  const imageHeight = Math.max(0, Math.min(1600, Number.parseInt(incoming.searchParams.get("h") || "0", 10) || 0));
+  const requestedFit = incoming.searchParams.get("fit") || "scale-down";
+  const imageFit = ["scale-down", "cover", "contain", "crop", "pad", "squeeze"].includes(requestedFit)
+    ? requestedFit : "scale-down";
+  const wantsEdgeResize = isPublicMedia
+    && String(env.IMAGE_RESIZE_ENABLED || "").toLowerCase() === "true"
+    && (imageWidth > 0 || imageHeight > 0);
+
+  const cacheRequest = new Request(request.url, { method: "GET" });
+  if (isEdgeCacheable) {
+    const cached = await caches.default.match(cacheRequest);
+    if (cached) {
+      const headers = new Headers(cached.headers);
+      headers.set("X-Hendy-Edge-Cache", "HIT");
+      return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
     }
   }
+
   const headers = new Headers(request.headers);
+  // The Worker is the trusted public edge: discard client-supplied forwarding
+  // values and derive them from the hostname that actually reached this Worker.
   headers.set("X-Forwarded-Host", incoming.host);
   headers.set("X-Forwarded-Proto", "https");
   headers.delete("host");
-  const upstream = await fetch(new Request(target, {
+  headers.delete("forwarded");
+  if (wantsEdgeResize) headers.set("X-Hendy-CDN-Resize", "1");
+
+  const init: RequestInit & { cf?: { image?: Record<string, string | number> } } = {
     method: request.method,
     headers,
     body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
     redirect: "manual"
-  }));
-  const response = new Response(upstream.body, upstream);
-  response.headers.set("Cache-Control", "no-store, private");
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  if (isPublicCatalog && env.CACHE && response.ok) {
-    try {
-      const payload = await response.clone().json() as { ok?: boolean };
-      if (payload?.ok === true) {
-        ctx.waitUntil(env.CACHE!.put(cacheKey, JSON.stringify(payload), { expirationTtl: 30 }));
-        response.headers.set("Cache-Control", "public, max-age=15, s-maxage=30");
-        response.headers.set("X-Hendy-Edge-Cache", "MISS");
+  };
+  if (wantsEdgeResize) {
+    init.cf = {
+      image: {
+        width: imageWidth || undefined,
+        height: imageHeight || undefined,
+        fit: imageFit,
+        quality: 82,
+        format: "auto"
       }
-    } catch {
-      // Invalid or unexpected origin payloads remain private and are not cached.
+    };
+  }
+
+  const upstream = await fetch(new Request(target, init));
+  const response = new Response(upstream.body, upstream);
+  response.headers.set("X-Content-Type-Options", "nosniff");
+
+  if (isPublicCatalog) {
+    response.headers.set("Cache-Control", "public, max-age=15, s-maxage=30");
+    if (env.CACHE && response.ok) {
+      try {
+        const payload = await response.clone().json() as { ok?: boolean };
+        if (payload?.ok === true) {
+          const cacheKey = "public-catalog:" + incoming.search;
+          ctx.waitUntil(env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 30 }));
+          response.headers.set("X-Hendy-Edge-Cache", "MISS");
+        } else {
+          response.headers.set("Cache-Control", "no-store, private");
+        }
+      } catch {
+        response.headers.set("Cache-Control", "no-store, private");
+      }
     }
+    return response;
+  }
+
+  if (isPublicMedia && response.ok) {
+    response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    response.headers.set("Vary", "Accept");
+    response.headers.set("X-Hendy-Image-Transform", wantsEdgeResize ? "cloudflare" : "php-gd-fallback");
+  } else if (isStaticAsset && response.ok) {
+    response.headers.set("Cache-Control", "public, max-age=3600, s-maxage=86400");
+  } else {
+    // HTML and every dynamic/private API route are always revalidated and are
+    // never cached by this Worker.
+    response.headers.set("Cache-Control", "no-store, private");
+  }
+
+  if (isEdgeCacheable && response.ok) {
+    const cacheCopy = response.clone();
+    ctx.waitUntil(caches.default.put(cacheRequest, cacheCopy));
+    response.headers.set("X-Hendy-Edge-Cache", "MISS");
   }
   return response;
 }
@@ -277,16 +336,14 @@ export default {
       }));
     }
 
-    // Preserve the existing PHP business API and its authentication/CSRF
-    // checks while the new Workers adapter is introduced incrementally.
-    if (url.pathname === "/api.php" || url.pathname.startsWith("/api.php/")) {
-      try {
-        return withCors(request, env, await proxyToPhp(request, env, ctx));
-      } catch {
-        return withCors(request, env, json({ ok: false, error: "Origin API is temporarily unavailable." }, 502));
-      }
+    // The Worker is also the optional multi-domain reverse proxy for the
+    // existing PHP origin. Server-rendered pages are passed through unchanged,
+    // so crawlers and users receive the same HTML; no headless-render service
+    // or user-agent content cloaking is required.
+    try {
+      return withCors(request, env, await proxyToPhp(request, env, ctx));
+    } catch {
+      return withCors(request, env, json({ ok: false, error: "Origin application is temporarily unavailable." }, 502));
     }
-
-    return json({ ok: false, error: "Route not found." }, 404);
   }
 };
