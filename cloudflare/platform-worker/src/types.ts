@@ -22,4 +22,6 @@ export interface Env {
 
   /** Optional server-side token for internal monitoring; never returned to clients. */
   PLATFORM_HEALTH_TOKEN?: string;
+  /** Enable Cloudflare Image Resizing for public tokenized media only. */
+  IMAGE_RESIZE_ENABLED?: string;
 }
