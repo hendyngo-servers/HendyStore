@@ -1,0 +1,26 @@
+/* Hendy Store Material 3 inspired tokens and responsive device navigation. */
+:root{
+  color-scheme:light;
+  --md-primary:#6750a4;--md-on-primary:#fff;--md-primary-container:#eaddff;
+  --md-on-primary-container:#21005d;--md-secondary-container:#e8def8;
+  --md-surface:#fffbfe;--md-surface-container:#f3edf7;--md-outline:#79747e;
+  --md-on-surface:#1d1b20;--md-on-surface-variant:#49454f;--md-radius-card:24px;
+}
+.material-symbols-rounded{font-family:"Material Symbols Rounded";font-weight:normal;font-style:normal;font-size:21px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-flex;white-space:nowrap;word-wrap:normal;direction:ltr;-webkit-font-feature-settings:"liga";-webkit-font-smoothing:antialiased;font-feature-settings:"liga";font-variation-settings:"FILL" 0,"wght" 400,"GRAD" 0,"opsz" 24;vertical-align:middle}
+.main-nav .nav-link{display:inline-flex;align-items:center;gap:7px}
+.main-nav .material-symbols-rounded{font-size:19px}
+.m3-sidebar-link{display:flex;align-items:center;gap:12px;color:var(--md-on-surface);text-decoration:none;padding:14px;border-radius:18px;background:var(--md-surface-container);margin:0 0 20px;transition:background .18s ease,transform .18s ease}
+.m3-sidebar-link:hover{background:var(--md-secondary-container);transform:translateY(-1px)}
+.m3-sidebar-link>.material-symbols-rounded{font-size:26px;color:var(--md-primary)}
+.m3-sidebar-link span:last-child{display:grid;gap:3px}
+.m3-sidebar-link small{font-size:12px;color:var(--md-on-surface-variant)}
+.device-filterbar{display:flex;gap:9px;overflow-x:auto;padding:10px 1px 18px;scrollbar-width:thin;scroll-snap-type:x proximity}
+.device-chip{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--md-outline);border-radius:999px;background:var(--md-surface);color:var(--md-on-surface-variant);padding:10px 16px;font:600 13px/1.2 inherit;cursor:pointer;scroll-snap-align:start;transition:background .18s ease,border-color .18s ease,color .18s ease}
+.device-chip .material-symbols-rounded{font-size:19px}
+.device-chip:hover{background:var(--md-surface-container)}
+.device-chip.active{background:var(--md-primary-container);color:var(--md-on-primary-container);border-color:transparent}
+.device-chip:focus-visible,.m3-sidebar-link:focus-visible{outline:3px solid color-mix(in srgb,var(--md-primary) 55%,transparent);outline-offset:2px}
+.app-grid,.featured-grid,.store-related-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.app-card,.featured-card{border-radius:var(--md-radius-card);transition:transform .18s ease,box-shadow .18s ease}
+.app-card:hover,.featured-card:hover{transform:translateY(-2px);box-shadow:0 8px 28px #312d3817}
+@media(max-width:700px){.device-filterbar{margin-inline:-8px;padding-inline:8px}.device-chip{padding:9px 13px;font-size:12px}.main-nav .nav-link{gap:4px}.main-nav .nav-link .material-symbols-rounded{font-size:18px}}

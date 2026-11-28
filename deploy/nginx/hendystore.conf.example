@@ -1,0 +1,67 @@
+# Optional self-hosted Nginx reverse proxy example.
+# Render's Docker service uses Apache directly; this file is for an Ubuntu/VPS
+# deployment where Nginx fronts the existing PHP/Apache origin.
+map $http_user_agent $is_seo_bot {
+    default 0;
+    ~*googlebot 1;
+    ~*bingbot 1;
+    ~*yandex 1;
+    ~*baiduspider 1;
+    ~*duckduckbot 1;
+    ~*coccocbot 1;
+    ~*facebookexternalhit 1;
+    ~*twitterbot 1;
+    ~*linkedinbot 1;
+    ~*zalo 1;
+    ~*telegrambot 1;
+    ~*discordbot 1;
+}
+
+upstream hendy_store_php {
+    server 127.0.0.1:10000;
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    server_name yourdomain.com www.yourdomain.com;
+    root /var/www/hendy-store;
+
+    # Nginx can serve existing immutable assets directly. Missing paths,
+    # PHP routes and SSR detail pages are passed to the same PHP application.
+    location ~* \.(?:css|js|mjs|png|jpe?g|webp|svg|ico|woff2?|ttf)$ {
+        try_files $uri @hendy_php;
+        expires 1h;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    # Never cache sign-in, Admin, developer, library, API or package downloads.
+    location ~* ^/(?:api\.php|admin/|siteadmin/|developer/|library/|download/|privacy/|terms-of-use/) {
+        proxy_pass http://hendy_store_php;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Hendy-SEO-Bot $is_seo_bot;
+        proxy_cache off;
+    }
+
+    location / {
+        try_files $uri $uri/ @hendy_php;
+    }
+
+    location @hendy_php {
+        proxy_pass http://hendy_store_php;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Hendy-SEO-Bot $is_seo_bot;
+        proxy_read_timeout 60s;
+        proxy_cache off;
+    }
+}
