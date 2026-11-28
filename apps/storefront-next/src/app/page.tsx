@@ -1,6 +1,6 @@
 import { getProducts, productSummary, publicAsset, type StoreProduct } from "@/lib/api";
 
-type SearchParams = Promise<{ q?: string; sort?: string; category?: string }>;
+type SearchParams = Promise<{ q?: string; sort?: string; category?: string; device?: string }>;
 
 function ProductCard({ product }: { product: StoreProduct }) {
   return (
@@ -26,7 +26,8 @@ export const dynamic = "force-dynamic";
 export default async function Home({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const q = (params.q || "").slice(0, 100);
-  const products = await getProducts({ q, sort: params.sort || "popular", category: params.category, limit: 48 });
+  const device = ["windows","android","ios","macos","linux","web"].includes((params.device || "").toLowerCase()) ? (params.device || "").toLowerCase() : "";
+  const products = await getProducts({ q, sort: params.sort || "popular", category: params.category, device, limit: 48 });
   const featured = products.filter((item) => Boolean(item.featured)).slice(0, 4);
   const shown = products.length ? products : [];
 
@@ -58,6 +59,14 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
           <input id="store-search" type="search" name="q" defaultValue={q} placeholder="Tìm ứng dụng, nhà phát triển, từ khóa…" />
           <button type="submit">Tìm kiếm</button>
         </form>
+        <nav className="device-filterbar" aria-label="Lọc theo thiết bị">
+          {[
+            ["","Tất cả"],["windows","Windows & Google Play Games PC"],["android","Android"],
+            ["ios","iOS"],["macos","macOS"],["linux","Linux"],["web","Web"]
+          ].map(([value,label]) => (
+            <a key={value} className={"device-chip"+(device===value?" active":"")} href={value?"/?device="+value:"/"}>{label}</a>
+          ))}
+        </nav>
         {shown.length ? <div className="product-grid">{shown.map((product) => <ProductCard key={product.id} product={product} />)}</div>
           : <div className="empty"><h3 className="font-semibold text-slate-800">Chưa có ứng dụng công khai</h3><p className="mt-2">Ứng dụng sẽ xuất hiện sau khi được kiểm duyệt và xuất bản.</p></div>}
       </section>
