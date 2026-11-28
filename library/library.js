@@ -44,17 +44,52 @@ function imageUrl(value) {
   if (/^https:\/\//i.test(source)) return source;
   return '../' + (source || 'images/dummy.png').replace(/^\/+/, '');
 }
+function getDeviceKey() {
+  const keyName='hendy_store_device_key';
+  try {
+    let key=localStorage.getItem(keyName);
+    if(!key){key=crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');localStorage.setItem(keyName,key);}
+    return key;
+  } catch (_) { return Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join(''); }
+}
+function detectCurrentDevice() {
+  const ua=navigator.userAgent||'';
+  const platform=navigator.userAgentData?.platform||navigator.platform||'';
+  let kind='web';
+  if(/Android/i.test(ua))kind='android';
+  else if(/iPhone|iPad|iPod/i.test(ua)||(/Mac/i.test(platform)&&navigator.maxTouchPoints>1))kind='ios';
+  else if(/Win/i.test(platform)||/Windows/i.test(ua))kind='windows';
+  else if(/Mac/i.test(platform)||/Macintosh/i.test(ua))kind='macos';
+  else if(/Linux/i.test(platform)||/Linux/i.test(ua))kind='linux';
+  return {platform:kind,name:(platform||kind)+' · Browser'};
+}
+function deviceIcon(platform) {
+  return ({windows:'desktop_windows',android:'phone_android',ios:'phone_iphone',macos:'laptop_mac',linux:'terminal',web:'language'})[platform]||'devices';
+}
 async function load() {
   try {
     const me = await call('me');
     csrfToken = me.data.csrfToken || '';
+    const deviceInfo = detectCurrentDevice();
+    const deviceKey = getDeviceKey();
+    try { await call('devices','POST',{deviceKey,deviceName:deviceInfo.name,platform:deviceInfo.platform}); }
+    catch (deviceError) { console.warn('[Hendy Store] Device registration:',deviceError.message); }
     const results = await Promise.all([
       call('store_library'),
       call('store_notifications'),
-      call('store_download_history')
+      call('store_download_history'),
+      call('devices')
     ]);
     $('#libraryIdentity').textContent = me.data.user?.name || 'Tài khoản';
     $('#libraryContent').hidden = false;
+
+    const devices = results[3].data || [];
+    $('#libraryDevices').innerHTML = devices.length ? devices.map(device => (
+      '<article class="store-library-item"><span class="material-symbols-rounded">' + escapeHtml(deviceIcon(device.platform)) +
+      '</span><div><strong>' + escapeHtml(device.device_name) + '</strong><small>' + escapeHtml(device.platform) +
+      ' · Hoạt động gần nhất: ' + escapeHtml(device.last_seen_at) + '</small></div><button class="button button-soft" type="button" data-revoke-device="' +
+      Number(device.id) + '">Gỡ thiết bị</button></article>'
+    )).join('') : '<p class="store-muted">Chưa có thiết bị được ghi nhận.</p>';
 
     const items = results[0].data || [];
     $('#libraryItems').innerHTML = items.length ? items.map(item => (
@@ -90,6 +125,12 @@ async function load() {
   }
 }
 
+$('#libraryDevices').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-revoke-device]');if(!button)return;
+  if(!window.confirm('Gỡ thiết bị này khỏi danh sách? Phiên đăng nhập hiện tại không bị đăng xuất.'))return;
+  try{await call('devices','DELETE',{id:Number(button.dataset.revokeDevice)});await load();}
+  catch(error){alert(error.message);}
+});
 $('#libraryNotifications').addEventListener('click', async event => {
   const button = event.target.closest('[data-read]');
   if (!button) return;
