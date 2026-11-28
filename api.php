@@ -14,6 +14,7 @@ function serve_media_file(): never
         http_response_code(404);
         exit;
     }
+
     try {
         $object = neon_storage_get('media/' . $token);
         $mime = (string) ($object['ContentType'] ?? 'application/octet-stream');
@@ -21,11 +22,114 @@ function serve_media_file(): never
             http_response_code(415);
             exit;
         }
+
         $body = $object['Body'];
         $length = $object['ContentLength'] ?? (is_object($body) && method_exists($body, 'getSize') ? $body->getSize() : null);
+        if (is_numeric($length) && (int)$length > 10 * 1024 * 1024) {
+            http_response_code(413);
+            exit;
+        }
+
+        // Cloudflare Worker can perform edge resizing. When it marks the
+        // upstream request, send the original bytes to avoid a double resize.
+        $edgeResize = (string)($_SERVER['HTTP_X_HENDY_CDN_RESIZE'] ?? '') === '1';
+        $requestedWidth = max(0, min(1600, (int)($_GET['w'] ?? 0)));
+        $requestedHeight = max(0, min(1600, (int)($_GET['h'] ?? 0)));
+        $format = strtolower((string)($_GET['format'] ?? 'auto'));
+        $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+        $wantWebp = $format === 'webp' || ($format === 'auto' && str_contains($accept, 'image/webp'));
+        $cache = 'public, max-age=31536000, immutable';
+
+        if (!$edgeResize && ($requestedWidth > 0 || $requestedHeight > 0)
+            && function_exists('imagecreatefromstring')) {
+            $bytes = '';
+            while (is_object($body) && method_exists($body, 'eof') && !$body->eof()) {
+                $chunk = $body->read(1024 * 1024);
+                $bytes .= $chunk;
+                if (strlen($bytes) > 10 * 1024 * 1024) {
+                    http_response_code(413);
+                    exit;
+                }
+            }
+            if (!is_string($bytes) || $bytes === '') {
+                http_response_code(404);
+                exit;
+            }
+            $info = @getimagesizefromstring($bytes);
+            $source = @imagecreatefromstring($bytes);
+            if ($info && $source && ($info[0] * $info[1]) <= 30000000) {
+                $srcW = imagesx($source);
+                $srcH = imagesy($source);
+                $targetW = $requestedWidth ?: (int)round($srcW * ($requestedHeight / max(1, $srcH)));
+                $targetH = $requestedHeight ?: (int)round($srcH * ($requestedWidth / max(1, $srcW)));
+                $fit = strtolower((string)($_GET['fit'] ?? 'scale-down'));
+                if ($fit === 'cover' && $requestedWidth > 0 && $requestedHeight > 0) {
+                    $scale = max($requestedWidth / $srcW, $requestedHeight / $srcH);
+                } else {
+                    $scale = min($targetW / max(1, $srcW), $targetH / max(1, $srcH), 1);
+                }
+                $outW = max(1, min(1600, (int)round($srcW * $scale)));
+                $outH = max(1, min(1600, (int)round($srcH * $scale)));
+                if ($fit === 'cover' && $requestedWidth > 0 && $requestedHeight > 0) {
+                    $outW = $requestedWidth;
+                    $outH = $requestedHeight;
+                }
+                $canvas = imagecreatetruecolor($outW, $outH);
+                if ($canvas !== false) {
+                    imagealphablending($canvas, false);
+                    imagesavealpha($canvas, true);
+                    $transparent = imagecolorallocatealpha($canvas, 0, 0, 0, 127);
+                    imagefilledrectangle($canvas, 0, 0, $outW, $outH, $transparent);
+                    if ($fit === 'cover' && $requestedWidth > 0 && $requestedHeight > 0) {
+                        $cropScale = max($requestedWidth / $srcW, $requestedHeight / $srcH);
+                        $cropW = (int)round($requestedWidth / $cropScale);
+                        $cropH = (int)round($requestedHeight / $cropScale);
+                        $srcX = max(0, (int)floor(($srcW - $cropW) / 2));
+                        $srcY = max(0, (int)floor(($srcH - $cropH) / 2));
+                        imagecopyresampled($canvas, $source, 0, 0, $srcX, $srcY, $outW, $outH, $cropW, $cropH);
+                    } else {
+                        imagecopyresampled($canvas, $source, 0, 0, 0, 0, $outW, $outH, $srcW, $srcH);
+                    }
+                    ob_start();
+                    if ($wantWebp && function_exists('imagewebp')) {
+                        imagewebp($canvas, null, 82);
+                        $mime = 'image/webp';
+                    } elseif ($mime === 'image/jpeg' && function_exists('imagejpeg')) {
+                        imagejpeg($canvas, null, 84);
+                    } elseif ($mime === 'image/png' && function_exists('imagepng')) {
+                        imagepng($canvas, null, 6);
+                    } elseif (function_exists('imagewebp')) {
+                        imagewebp($canvas, null, 82);
+                        $mime = 'image/webp';
+                    } else {
+                        echo $bytes;
+                    }
+                    $output = (string)ob_get_clean();
+                    imagedestroy($canvas);
+                    imagedestroy($source);
+                    header('Content-Type: ' . $mime);
+                    header('Content-Length: ' . strlen($output));
+                    header('Cache-Control: ' . $cache);
+                    header('Vary: Accept');
+                    header('X-Content-Type-Options: nosniff');
+                    echo $output;
+                    exit;
+                }
+                imagedestroy($source);
+            }
+            // If the source cannot be decoded by GD, return original bytes.
+            header('Content-Type: ' . $mime);
+            header('Content-Length: ' . strlen($bytes));
+            header('Cache-Control: ' . $cache);
+            header('X-Content-Type-Options: nosniff');
+            echo $bytes;
+            exit;
+        }
+
         header('Content-Type: ' . $mime);
-        if (is_numeric($length)) header('Content-Length: ' . (string) $length);
-        header('Cache-Control: public, max-age=86400');
+        if (is_numeric($length)) header('Content-Length: ' . (string)$length);
+        header('Cache-Control: ' . $cache);
+        header('Vary: Accept');
         header('X-Content-Type-Options: nosniff');
         while (is_object($body) && method_exists($body, 'eof') && !$body->eof()) {
             echo $body->read(1024 * 1024);
@@ -269,6 +373,9 @@ try {
                     'user' => $user,
                     'csrfToken' => csrf_token(),
                     'storeName' => env_value('STORE_NAME', 'Hendy Store'),
+                    'siteLayout' => load_site_layout($db),
+                    'staticAssetBaseUrl' => cdn_base_url('STATIC_ASSET_BASE_URL'),
+                    'imageCdnBaseUrl' => cdn_base_url('IMAGE_CDN_BASE_URL'),
                     'registrationEnabled' => env_bool('ALLOW_REGISTRATION', false),
                     'neonAuthEnabled' => env_value('NEON_AUTH_BASE_URL') !== null,
                     'neonAuthPublicSignup' => env_bool('NEON_AUTH_PUBLIC_SIGNUP', false),
@@ -278,11 +385,73 @@ try {
             ]);
             break;
 
+        case 'site_layout':
+            require_method('GET');
+            json_response(['ok'=>true, 'data'=>load_site_layout($db)]);
+            break;
+
+        case 'admin_layout':
+            require_admin($db);
+            if ($method === 'GET') {
+                json_response(['ok'=>true, 'data'=>load_site_layout($db)]);
+            }
+            if ($method !== 'PUT' && $method !== 'POST') {
+                header('Allow: GET, PUT');
+                json_response(['ok'=>false,'error'=>'Phương thức không được hỗ trợ.'],405);
+            }
+            require_csrf();
+            $saved = save_site_layout($db, request_data());
+            json_response(['ok'=>true, 'data'=>$saved]);
+            break;
+
+        case 'devices':
+            $user = current_user($db);
+            if (!$user) json_response(['ok'=>false,'error'=>'Đăng nhập để quản lý thiết bị.'],401);
+            $userId = (int)$user['id'];
+            if ($method === 'GET') {
+                $stmt = $db->prepare('SELECT id,device_name,platform,created_at,last_seen_at FROM user_devices WHERE user_id=:user AND revoked_at IS NULL ORDER BY last_seen_at DESC');
+                $stmt->execute([':user'=>$userId]);
+                json_response(['ok'=>true,'data'=>$stmt->fetchAll()]);
+            }
+            require_csrf();
+            $input = request_data();
+            if ($method === 'POST') {
+                $deviceKey = strtolower(trim((string)($input['deviceKey'] ?? '')));
+                $deviceName = mb_substr_safe(trim(strip_tags((string)($input['deviceName'] ?? 'Thiết bị của tôi'))),120);
+                $platform = strtolower(trim((string)($input['platform'] ?? 'web')));
+                if (!preg_match('/^[a-f0-9-]{32,64}$/', $deviceKey)
+                    || $deviceName === ''
+                    || !in_array($platform,['windows','macos','linux','android','ios','web'],true)) {
+                    json_response(['ok'=>false,'error'=>'Thông tin thiết bị không hợp lệ.'],422);
+                }
+                $now = date('Y-m-d H:i:s');
+                $ua = mb_substr_safe((string)($_SERVER['HTTP_USER_AGENT'] ?? ''),500);
+                if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                    $sql = 'INSERT INTO user_devices(user_id,device_key,device_name,platform,user_agent,created_at,last_seen_at,revoked_at) VALUES(:user,:key,:name,:platform,:ua,:created,:seen,NULL) ON DUPLICATE KEY UPDATE device_name=VALUES(device_name),platform=VALUES(platform),user_agent=VALUES(user_agent),last_seen_at=VALUES(last_seen_at),revoked_at=NULL';
+                } else {
+                    $sql = 'INSERT INTO user_devices(user_id,device_key,device_name,platform,user_agent,created_at,last_seen_at,revoked_at) VALUES(:user,:key,:name,:platform,:ua,:created,:seen,NULL) ON CONFLICT(user_id,device_key) DO UPDATE SET device_name=EXCLUDED.device_name,platform=EXCLUDED.platform,user_agent=EXCLUDED.user_agent,last_seen_at=EXCLUDED.last_seen_at,revoked_at=NULL';
+                }
+                $stmt = $db->prepare($sql);
+                $stmt->execute([':user'=>$userId,':key'=>$deviceKey,':name'=>$deviceName,':platform'=>$platform,':ua'=>$ua,':created'=>$now,':seen'=>$now]);
+                json_response(['ok'=>true,'data'=>['registered'=>true]]);
+            }
+            if ($method === 'DELETE') {
+                $id = (int)($input['id'] ?? 0);
+                if ($id < 1) json_response(['ok'=>false,'error'=>'Thiết bị không hợp lệ.'],422);
+                $stmt = $db->prepare('UPDATE user_devices SET revoked_at=:now WHERE id=:id AND user_id=:user AND revoked_at IS NULL');
+                $stmt->execute([':now'=>date('Y-m-d H:i:s'),':id'=>$id,':user'=>$userId]);
+                json_response(['ok'=>true,'data'=>['revoked'=>$stmt->rowCount()>0]]);
+            }
+            header('Allow: GET, POST, DELETE');
+            json_response(['ok'=>false,'error'=>'Phương thức không được hỗ trợ.'],405);
+            break;
+
         case 'products':
             require_method('GET');
             $q = trim((string) ($_GET['q'] ?? ''));
             $q = mb_substr_safe($q, 100);
             $category = mb_substr_safe(trim((string) ($_GET['category'] ?? '')), 100);
+            $device = strtolower(trim((string) ($_GET['device'] ?? '')));
             $sort = (string) ($_GET['sort'] ?? 'popular');
             $page = min(100000, max(1, (int) ($_GET['page'] ?? 1)));
             $limit = min(48, max(1, (int) ($_GET['limit'] ?? 24)));
@@ -299,6 +468,13 @@ try {
             if ($category !== '' && $category !== 'Tất cả') {
                 $where[] = 'category = :category';
                 $params[':category'] = $category;
+            }
+            if ($device !== '') {
+                if (!in_array($device, ['windows','android','ios','macos','linux','web'], true)) {
+                    json_response(['ok'=>false,'error'=>'Bộ lọc thiết bị không hợp lệ.'],422);
+                }
+                $deviceCondition = device_platform_sql($device, $params);
+                if ($deviceCondition !== null) $where[] = $deviceCondition;
             }
             $order = match ($sort) {
                 'newest' => 'created_at DESC',
