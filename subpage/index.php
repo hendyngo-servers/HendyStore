@@ -24,7 +24,8 @@ function detail_asset_url(string $value): string {
     if (preg_match('#^https://#i',$value)) return $value;
     return '../'.ltrim($value,'/');
 }
-$icon=$product?detail_asset_url((string)$product['icon']):'../images/dummy.png';
+$icon=$product?public_image_url((string)$product['icon'],180):public_static_asset_url('images/dummy.png');
+$ogImage=$product?public_image_url((string)($product['cover']?:$product['icon']),1200):public_static_asset_url('images/dummy.png');
 $download=(string)($product['download_url']??'');
 $downloadUrl='';
 if ($product && $download!=='') {
@@ -47,8 +48,8 @@ $schema=$product?[
 <meta name="robots" content="<?= $product?'index,follow':'noindex,follow' ?>">
 <title><?= $escape($title) ?> — Hendy Store</title><meta name="description" content="<?= $escape($description) ?>">
 <link rel="canonical" href="<?= $escape($canonical) ?>">
-<meta property="og:type" content="website"><meta property="og:title" content="<?= $escape($title) ?>"><meta property="og:description" content="<?= $escape($description) ?>"><meta property="og:image" content="<?= $escape($base.'/images/dummy.png') ?>">
-<link rel="stylesheet" href="../g/fonts.css"><link rel="stylesheet" href="../css/custom.261126163517.css"><link rel="stylesheet" href="../features/storefront.css">
+<meta property="og:type" content="website"><meta property="og:title" content="<?= $escape($title) ?>"><meta property="og:description" content="<?= $escape($description) ?>"><meta property="og:image" content="<?= $escape($ogImage) ?>"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="<?= $escape($title) ?>"><meta name="twitter:description" content="<?= $escape($description) ?>"><meta name="twitter:image" content="<?= $escape($ogImage) ?>">
+<link rel="stylesheet" href="../g/fonts.css"><link rel="stylesheet" href="../css/custom.261126163517.css"><link rel="stylesheet" href="../features/storefront.css"><link rel="stylesheet" href="../features/material3.css"><link rel="stylesheet" href="../features/consent.css"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0">
 </head>
 <body>
 <header class="site-header">
@@ -120,4 +121,4 @@ $schema=$product?[
 <footer class="site-footer"><div class="footer-bottom"><span>© <?= date('Y') ?> Hendy Store</span><a href="../legal-notice/">Thông tin pháp lý</a><a href="../privacy/">Quyền riêng tư</a></div></footer>
 <?php if($schema): ?><script type="application/ld+json"><?= json_encode($schema,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?></script><?php endif; ?>
 <script src="../js/neon-client.bundle.js" defer></script><script src="../features/storefront.js" defer></script>
-</body></html>
+<div id="cookieConsentRoot"></div><script src="../assets-config.js.php" defer></script><script src="../features/consent.js" defer></script></body></html>
