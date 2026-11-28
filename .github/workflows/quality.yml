@@ -74,6 +74,8 @@ jobs:
           node --check developer/console.js
           node --check admin/store-features.js
           node --check library/library.js
+          node --check features/consent.js
+          node --check admin/layout.js
           node --check admin/infrastructure.js
           node --check scripts/provision-cloudflare-resources.mjs
           node --check scripts/write-cloudflare-secrets.mjs
