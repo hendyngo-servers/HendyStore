@@ -36,6 +36,7 @@ export async function getProducts(params: {
   sort?: string;
   limit?: number;
   page?: number;
+  device?: string;
 } = {}): Promise<StoreProduct[]> {
   const url = new URL("/api.php", apiOrigin());
   url.searchParams.set("action", "products");
@@ -44,6 +45,7 @@ export async function getProducts(params: {
   url.searchParams.set("sort", params.sort || "popular");
   if (params.q) url.searchParams.set("q", params.q.slice(0, 100));
   if (params.category) url.searchParams.set("category", params.category.slice(0, 100));
+  if (params.device) url.searchParams.set("device", params.device.slice(0, 20));
 
   try {
     const response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
