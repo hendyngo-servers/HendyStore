@@ -67,6 +67,21 @@ foreach ($domainEnvBefore as $key => [$wasSet, $oldValue, $processValue]) {
 }
 $_SERVER = $serverBefore;
 
+// A production Render origin is trusted; an arbitrary forwarded hostname is not.
+$_ENV['APP_URL'] = 'auto';
+putenv('APP_URL=auto');
+$_ENV['APP_ALLOWED_HOSTS'] = '';
+putenv('APP_ALLOWED_HOSTS=');
+$_SERVER['HTTP_X_FORWARDED_HOST'] = 'spoofed.example.test';
+if (app_base_url() !== 'https://hendy-store.onrender.com') {
+    throw new RuntimeException('Unlisted production hostname must fall back to Render.');
+}
+if (!in_array('google play games pc', device_platform_patterns('windows'), true)
+    || !in_array('android', device_platform_patterns('android'), true)
+    || device_platform_patterns('unknown') !== []) {
+    throw new RuntimeException('Device platform mapping is incomplete.');
+}
+
 $db=store_db();
 [$mysqlDsn, $mysqlUser, $mysqlPassword] = database_url_to_pdo('mysql://hendy_user:secret%40value@mysql.example.test:3306/hendy_store');
 if ($mysqlDsn !== 'mysql:host=mysql.example.test;port=3306;dbname=hendy_store;charset=utf8mb4'
@@ -97,6 +112,12 @@ if (!$sessionHandler->destroy('session-test-id') || $sessionHandler->validateId(
     throw new RuntimeException('Neon session destruction must invalidate the previous session ID.');
 }
 $tables=$db->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('user_devices', $tables, true)) throw new RuntimeException('Missing user_devices table.');
+$layout = save_site_layout($db, ['heroTitle'=>'Hendy Store · Discover', 'showFeatured'=>false]);
+if ($layout['heroTitle'] !== 'Hendy Store · Discover' || $layout['showFeatured'] !== false
+    || load_site_layout($db)['heroTitle'] !== 'Hendy Store · Discover') {
+    throw new RuntimeException('Dynamic homepage layout persistence failed.');
+}
 foreach (['users','products','rate_limits','app_meta'] as $table) if (!in_array($table,$tables,true)) throw new RuntimeException('Missing table: '.$table);
 $q=$db->prepare("SELECT password_hash FROM users WHERE email=:email AND role='admin'"); $q->execute([':email'=>'admin@example.test']);
 $hash=(string)$q->fetchColumn();
