@@ -2,7 +2,8 @@
 'use strict';
 const $ = (s, root=document) => root.querySelector(s);
 const all = (s, root=document) => Array.from(root.querySelectorAll(s));
-const state = {csrf:'', user:null, categories:[], category:'Tất cả', query:'', sort:'popular', page:1, pages:1, registration:false, googleOAuthEnabled:false};
+const initialParams = new URLSearchParams(window.location.search);
+const state = {csrf:'', user:null, categories:[], category:'Tất cả', device:['windows','android','ios','macos','linux','web'].includes((initialParams.get('device')||'').toLowerCase())?(initialParams.get('device')||'').toLowerCase():'', query:initialParams.get('q')||'', sort:initialParams.get('sort')||'popular', page:1, pages:1, registration:false, googleOAuthEnabled:false};
 const api = new URL('api.php', document.baseURI);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(message) {
@@ -50,7 +51,7 @@ function updateAuthControls() {
 }
 function assetUrl(value) {
   if(!value)return 'images/dummy.png';
-  if(String(value).indexOf('media:')===0)return 'api.php?action=media&file='+encodeURIComponent(String(value).slice(6));
+  if(String(value).indexOf('media:')===0){const base=String(window.HENDY_ASSETS?.imageBase||'').replace(/\/$/,'');const url=new URL((base||window.location.origin)+'/api.php');url.searchParams.set('action','media');url.searchParams.set('file',String(value).slice(6));url.searchParams.set('w','90');url.searchParams.set('fit','scale-down');url.searchParams.set('format','auto');return url.toString();}
   return String(value);
 }
 function renderCategories() {
@@ -71,10 +72,10 @@ function appCard(p, featured) {
 async function loadProducts() {
   const grid=$('#appGrid'); if(!grid)return;
   grid.innerHTML='<div class="loading-card">Đang tải ứng dụng…</div>';
-  const filters={page:state.page,limit:18,sort:state.sort,category:state.category,query:state.query};
+  const filters={page:state.page,limit:18,sort:state.sort,category:state.category,query:state.query,device:state.device};
   let result=null;
   try {
-    if(!window.HendyNeon?.listPublicCatalog) throw new Error('Neon Data API client is unavailable.');
+    if(state.device || !window.HendyNeon?.listPublicCatalog) throw new Error('Dùng bộ lọc API theo thiết bị.');
     result=await window.HendyNeon.listPublicCatalog(filters);
   } catch(dataApiError) {
     // Keep the PHP API as a compatibility path while Data API connectivity is recovered.
@@ -85,6 +86,7 @@ async function loadProducts() {
       url.searchParams.set('sort',state.sort);
       if(state.category!=='Tất cả')url.searchParams.set('category',state.category);
       if(state.query)url.searchParams.set('q',state.query);
+      if(state.device)url.searchParams.set('device',state.device);
       const headers={Accept:'application/json'};
       try {
         const token=window.HendyNeon?await window.HendyNeon.getToken():null;
@@ -100,7 +102,8 @@ async function loadProducts() {
   }
   grid.innerHTML=(result.data||[]).map(p=>appCard(p,false)).join('');
   state.pages=Math.max(1,Number(result.meta?.pages||1));
-  $('#resultTitle').textContent=state.category==='Tất cả'?'Tất cả ứng dụng':state.category;
+  $('#resultTitle').textContent=(state.device?('Ứng dụng cho '+({windows:'Windows & Google Play Games PC',android:'Android',ios:'iOS',macos:'macOS',linux:'Linux',web:'Web'}[state.device]||state.device)):(state.category==='Tất cả'?'Tất cả ứng dụng':state.category));
+  all('[data-device]').forEach(button=>button.classList.toggle('active',(button.dataset.device||'')===state.device));
   $('#resultCount').textContent=Number(result.meta?.total||0).toLocaleString('vi-VN')+' kết quả';
   $('#statApps').textContent=Number(result.meta?.total||0).toLocaleString('vi-VN');
   $('#pagination').classList.toggle('hidden',state.pages<=1);
@@ -150,6 +153,19 @@ function bindEvents() {
   $('#searchInput')?.addEventListener('input',()=>{
     window.clearTimeout(window.hendySearchTimer);
     window.hendySearchTimer=window.setTimeout(()=>{state.query=$('#searchInput').value.trim();state.page=1;loadProducts();},250);
+  });
+  $('#deviceFilter')?.addEventListener('click',event=>{
+    const button=event.target.closest('[data-device]');if(!button)return;
+    state.device=(button.dataset.device||'').toLowerCase();state.page=1;
+    const url=new URL(window.location.href);
+    if(state.device)url.searchParams.set('device',state.device);else url.searchParams.delete('device');
+    window.history.replaceState({},'',url);loadProducts();
+  });
+  window.addEventListener('popstate',()=>{
+    const params=new URLSearchParams(window.location.search);
+    state.device=(params.get('device')||'').toLowerCase();
+    if(!['windows','android','ios','macos','linux','web'].includes(state.device))state.device='';
+    state.page=1;loadProducts();
   });
   $('#categoryList')?.addEventListener('click',event=>{
     const button=event.target.closest('[data-category]');if(!button)return;
