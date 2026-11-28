@@ -83,25 +83,25 @@ async function proxyToPhp(request: Request, env: Env, ctx: ExecutionContext): Pr
   headers.delete("forwarded");
   if (wantsEdgeResize) headers.set("X-Hendy-CDN-Resize", "1");
 
-  const init: RequestInit & { cf?: { image?: Record<string, string | number> } } = {
+  const init: RequestInit = {
     method: request.method,
     headers,
     body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
     redirect: "manual"
   };
-  if (wantsEdgeResize) {
-    init.cf = {
+  const upstreamRequest = new Request(target, init);
+  const edgeOptions = {
+    cf: {
       image: {
-        width: imageWidth || undefined,
-        height: imageHeight || undefined,
+        ...(imageWidth > 0 ? { width: imageWidth } : {}),
+        ...(imageHeight > 0 ? { height: imageHeight } : {}),
         fit: imageFit,
         quality: 82,
         format: "auto"
       }
-    };
-  }
-
-  const upstream = await fetch(new Request(target, init));
+    }
+  } as RequestInit;
+  const upstream = wantsEdgeResize ? await fetch(upstreamRequest, edgeOptions) : await fetch(upstreamRequest);
   const response = new Response(upstream.body, upstream);
   response.headers.set("X-Content-Type-Options", "nosniff");
 
