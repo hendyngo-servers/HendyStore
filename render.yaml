@@ -16,6 +16,12 @@ services:
         value: auto
       - key: APP_AUTO_DETECT_DOMAINS
         value: "true"
+      - key: APP_ALLOWED_HOSTS
+        value: ""
+      - key: STATIC_ASSET_BASE_URL
+        value: ""
+      - key: IMAGE_CDN_BASE_URL
+        value: ""
       - key: APP_KEY
         generateValue: true
       - key: ADMIN_EMAIL
