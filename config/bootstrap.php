@@ -1171,7 +1171,7 @@ function validate_product_input(array $input): array {
 }
 function device_platform_patterns(string $device): array {
     $map = [
-        'windows' => ['windows', 'win32', 'win64', 'msix', 'appx', 'google play games pc', 'google play games on pc', 'google play games trên pc', 'pc'],
+        'windows' => ['windows', 'win32', 'win64', 'msix', 'appx', 'google play games pc', 'google play games on pc', 'google play games trên pc'],
         'android' => ['android', 'apk', 'google play'],
         'ios' => ['ios', 'iphone', 'ipad', 'app store', 'ipa'],
         'macos' => ['macos', 'mac os', 'macintosh', 'dmg', 'pkg'],
