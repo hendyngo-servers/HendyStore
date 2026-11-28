@@ -2,7 +2,7 @@
 'use strict';
 const $=s=>document.querySelector(s);
 let csrf='';
-const api=new URL('../api.php',document.baseURI);
+const api=new URL('/api.php',window.location.origin);
 async function call(action,method='GET',payload=null,retry=true){
   const url=new URL(api);url.searchParams.set('action',action);
   const headers={Accept:'application/json'};
@@ -39,7 +39,7 @@ async function uploadImage(input,target){
   const data=new FormData();data.append('kind','media');data.append('file',file);
   const headers={Accept:'application/json'};if(csrf)headers['X-CSRF-Token']=csrf;
   try{const token=window.HendyNeon?await window.HendyNeon.getToken():null;if(token)headers.Authorization='Bearer '+token;}catch(_){}
-  const response=await fetch('../api.php?action=admin_upload',{method:'POST',credentials:'same-origin',headers,body:data});
+  const response=await fetch('/api.php?action=admin_upload',{method:'POST',credentials:'same-origin',headers,body:data});
   const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||'Không tải được ảnh.');
   $('#layoutForm').elements[target].value=result.data.path;
   $('#layoutStatus').textContent='Ảnh đã được tải lên. Hãy lưu bố cục để áp dụng.';
