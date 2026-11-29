@@ -204,6 +204,8 @@ try {
 
         $storage = neon_storage_probe();
         $databaseStatus = $driver === 'pgsql' ? 'postgresql' : $driver;
+        $storageProvider = object_storage_provider();
+        $storageStatus = $storageProvider === 'local' ? 'local-filesystem' : 's3-compatible:' . $storageProvider;
         $components = [
             'database' => 'healthy',
             'storage' => $storage ? 'healthy' : 'unavailable',
@@ -223,7 +225,7 @@ try {
         }
         $published = (int) $db->query("SELECT COUNT(*) FROM products WHERE status = 'published'")->fetchColumn();
         header('Cache-Control: no-store');
-        json_response(['ok' => true, 'status' => 'healthy', 'service' => 'hendy-store', 'database' => $databaseStatus, 'storage' => neon_object_storage_enabled() ? ('s3-compatible:' . object_storage_provider()) : 'unavailable', 'components' => $components, 'auth' => env_value('NEON_AUTH_BASE_URL') !== null, 'administrators' => $adminCount, 'publishedProducts' => $published]);
+        json_response(['ok' => true, 'status' => 'healthy', 'service' => 'hendy-store', 'database' => $databaseStatus, 'storage' => neon_object_storage_enabled() ? $storageStatus : 'unavailable', 'components' => $components, 'auth' => env_value('NEON_AUTH_BASE_URL') !== null, 'administrators' => $adminCount, 'publishedProducts' => $published]);
     }
     if ($action === 'download_file') {
         serve_package($db);

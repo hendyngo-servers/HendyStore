@@ -48,6 +48,12 @@ Các công nghệ dưới đây là lựa chọn nâng cấp, không phải thà
 - CSRF, rate limit, PDO prepared statements, secure cookies, JWT/JWKS validation.
 - Google sign-in uses Neon Managed Better Auth social OAuth; the button stays hidden until a production OAuth client is configured and GOOGLE_OAUTH_ENABLED=true. The dedicated /admin login remains email/password and does not inherit Admin role from a matching Google email.
 
+## Local XAMPP development (Windows)
+
+For an isolated Windows development copy, use XAMPP with PHP 8.4+, PDO SQLite and local filesystem storage. The local-isolation switch forces SQLite and local storage, and ignores inherited Neon/PostgreSQL, Neon Auth, R2/S3, production URLs and VirusTotal settings. It does not migrate or write to production.
+
+See [XAMPP + SQLite local setup](docs/xampp-local-development.md). Do not reuse the production `.env` file on the XAMPP machine.
+
 ## Render / Docker / PHP hosting
 
 - PHP 8.4 + Apache qua Dockerfile; Node.js 22 dùng build bundle.

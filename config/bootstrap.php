@@ -22,7 +22,40 @@ function load_local_env(): void {
 }
 load_local_env();
 
+function hendystore_local_isolated_mode(): bool
+{
+    $flag = $_ENV['HENDY_LOCAL_ISOLATED_MODE']
+        ?? $_SERVER['HENDY_LOCAL_ISOLATED_MODE']
+        ?? getenv('HENDY_LOCAL_ISOLATED_MODE');
+    if (!filter_var($flag, FILTER_VALIDATE_BOOLEAN)) return false;
+
+    $appEnvValue = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV');
+    $appEnv = strtolower(trim((string)($appEnvValue === false || $appEnvValue === null ? 'development' : $appEnvValue)));
+    if ($appEnv === 'production') {
+        throw new RuntimeException('HENDY_LOCAL_ISOLATED_MODE cannot be enabled with APP_ENV=production.');
+    }
+    return true;
+}
+
 function env_value(string $key, ?string $default = null): ?string {
+    if (hendystore_local_isolated_mode()) {
+        $blockedRemoteSettings = [
+            'DATABASE_URL', 'DB_DSN', 'DB_USER', 'DB_PASSWORD',
+            'AWS_ENDPOINT_URL_S3', 'AWS_REGION', 'NEON_STORAGE_BUCKET',
+            'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
+            'OBJECT_STORAGE_ENDPOINT', 'OBJECT_STORAGE_REGION', 'OBJECT_STORAGE_BUCKET',
+            'OBJECT_STORAGE_ACCESS_KEY_ID', 'OBJECT_STORAGE_SECRET_ACCESS_KEY', 'OBJECT_STORAGE_SESSION_TOKEN',
+            'CLOUDFLARE_ACCOUNT_ID',
+            'NEON_AUTH_BASE_URL', 'NEON_AUTH_JWKS_URL', 'NEON_DATA_API_URL',
+            'NEON_REALTIME_URL', 'NEON_REALTIME_SECRET', 'NEON_STORE_FUNCTION_URL',
+            'NEON_AI_GATEWAY_BASE_URL', 'NEON_AI_GATEWAY_TOKEN',
+            'VIRUSTOTAL_API_KEY', 'CODE_SIGNING_SERVICE_URL', 'CODE_SIGNING_SERVICE_TOKEN',
+            'APP_URL', 'RENDER_EXTERNAL_URL', 'TRUST_PROXY_HEADERS',
+            'FORCE_HTTPS', 'FORCE_SECURE_COOKIES',
+        ];
+        if (in_array($key, $blockedRemoteSettings, true)) return $default;
+    }
+
     $value = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
     return ($value === false || $value === null || $value === '') ? $default : (string)$value;
 }
@@ -156,7 +189,10 @@ function validate_public_base_url(string $url, bool $production, string $setting
 }
 
 function app_base_url(): string {
-    $configuredUrl = trim((string)env_value('APP_URL', ''));
+    $localMode = hendystore_local_isolated_mode();
+    $configuredUrl = $localMode
+        ? trim((string)env_value('HENDY_LOCAL_APP_URL', 'http://localhost/HendyStore'))
+        : trim((string)env_value('APP_URL', ''));
     $production = env_value('APP_ENV', 'development') === 'production';
     $autoMode = $configuredUrl === '' || strtolower($configuredUrl) === 'auto';
 
@@ -300,7 +336,10 @@ function store_db(): PDO
         return $db;
     }
 
-    $configured = env_value('DATABASE_URL', env_value('DB_DSN'));
+    // Isolated local mode ignores inherited production database variables.
+    $configured = hendystore_local_isolated_mode()
+        ? null
+        : env_value('DATABASE_URL', env_value('DB_DSN'));
     $user = env_value('DB_USER', '');
     $pass = env_value('DB_PASSWORD', '');
     $driver = 'sqlite';
@@ -554,11 +593,86 @@ final class NeonPostgresSessionHandler implements SessionHandlerInterface, Sessi
     }
 }
 
+final class HendyLocalStorageBody
+{
+    /** @var resource|false */
+    private $stream;
+    private int $size;
+
+    public function __construct(string $path)
+    {
+        $this->stream = fopen($path, 'rb');
+        if (!is_resource($this->stream)) throw new RuntimeException('Cannot open local storage object.');
+        $stat = fstat($this->stream);
+        $this->size = (int)($stat['size'] ?? 0);
+    }
+
+    public function eof(): bool
+    {
+        return !is_resource($this->stream) || feof($this->stream);
+    }
+
+    public function read(int $length): string
+    {
+        if (!is_resource($this->stream)) return '';
+        $chunk = fread($this->stream, max(1, $length));
+        return is_string($chunk) ? $chunk : '';
+    }
+
+    public function getSize(): int { return $this->size; }
+
+    public function __destruct()
+    {
+        if (is_resource($this->stream)) fclose($this->stream);
+    }
+}
+
+function local_object_storage_root(): string
+{
+    if (!hendystore_local_isolated_mode()) {
+        throw new RuntimeException('Local filesystem storage is available only in HENDY_LOCAL_ISOLATED_MODE.');
+    }
+    $configured = trim((string)env_value('LOCAL_OBJECT_STORAGE_PATH', storage_root() . DIRECTORY_SEPARATOR . 'objects'));
+    if ($configured === '') throw new RuntimeException('LOCAL_OBJECT_STORAGE_PATH is empty.');
+    if (!is_dir($configured) && !mkdir($configured, 0770, true) && !is_dir($configured)) {
+        throw new RuntimeException('Cannot create local object storage directory.');
+    }
+    $root = realpath($configured);
+    if (!is_string($root) || !is_dir($root) || !is_writable($root)) {
+        throw new RuntimeException('Local object storage directory is not writable.');
+    }
+    return rtrim($root, DIRECTORY_SEPARATOR);
+}
+
+function local_object_storage_path(string $key, bool $createDirectory = true): string
+{
+    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#i', $key)) {
+        throw new RuntimeException('Invalid local storage object key.');
+    }
+    [$category, $filename] = explode('/', $key, 2);
+    $root = local_object_storage_root();
+    $directory = $root . DIRECTORY_SEPARATOR . $category;
+    if (is_link($directory)) throw new RuntimeException('Local object storage directories cannot be symbolic links.');
+    if ($createDirectory && !is_dir($directory) && !mkdir($directory, 0770, true) && !is_dir($directory)) {
+        throw new RuntimeException('Cannot create local object storage category directory.');
+    }
+    if (!is_dir($directory)) return $directory . DIRECTORY_SEPARATOR . $filename;
+
+    $realDirectory = realpath($directory);
+    if (!is_string($realDirectory) || !str_starts_with($realDirectory, $root . DIRECTORY_SEPARATOR)) {
+        throw new RuntimeException('Local object storage path escaped its configured root.');
+    }
+    $path = $realDirectory . DIRECTORY_SEPARATOR . $filename;
+    if (is_link($path)) throw new RuntimeException('Local object storage objects cannot be symbolic links.');
+    return $path;
+}
+
 function object_storage_provider(): string
 {
+    if (hendystore_local_isolated_mode()) return 'local';
     $provider = strtolower(trim((string) env_value('OBJECT_STORAGE_PROVIDER', 'neon')));
     if (!in_array($provider, ['neon', 'cloudfly', 'r2', 's3'], true)) {
-        throw new RuntimeException('OBJECT_STORAGE_PROVIDER must be one of neon, cloudfly, r2 or s3.');
+        throw new RuntimeException('OBJECT_STORAGE_PROVIDER must be one of neon, cloudfly, r2 or s3. The local provider requires HENDY_LOCAL_ISOLATED_MODE=true.');
     }
     return $provider;
 }
@@ -570,6 +684,9 @@ function object_storage_provider(): string
  */
 function object_storage_connection_config(string $provider): array
 {
+    if ($provider === 'local') {
+        throw new RuntimeException('Local filesystem storage does not use an S3 connection configuration.');
+    }
     if ($provider === 'neon') {
         $endpoint = rtrim((string) env_value('AWS_ENDPOINT_URL_S3', ''), '/');
         $region = trim((string) env_value('AWS_REGION', ''));
@@ -632,6 +749,14 @@ function object_storage_connection_config(string $provider): array
 
 function object_storage_configured(string $provider): bool
 {
+    if ($provider === 'local') {
+        try {
+            $root = local_object_storage_root();
+            return hendystore_local_isolated_mode() && is_dir($root) && is_writable($root);
+        } catch (Throwable $error) {
+            return false;
+        }
+    }
     try {
         object_storage_connection_config($provider);
         return class_exists(\Aws\S3\S3Client::class);
@@ -639,9 +764,12 @@ function object_storage_configured(string $provider): bool
         return false;
     }
 }
-
 function object_storage_s3_client(string $provider): \Aws\S3\S3Client
 {
+    if ($provider === 'local') {
+        throw new RuntimeException('Direct-to-S3 presigned uploads are disabled in local filesystem mode.');
+    }
+
     static $clients = [];
     if (isset($clients[$provider]) && $clients[$provider] instanceof \Aws\S3\S3Client) return $clients[$provider];
     if (!object_storage_configured($provider)) {
@@ -667,11 +795,11 @@ function object_storage_s3_client(string $provider): \Aws\S3\S3Client
 
 function object_storage_legacy_neon_fallback_enabled(): bool
 {
+    if (hendystore_local_isolated_mode()) return false;
     return object_storage_provider() !== 'neon'
         && env_bool('OBJECT_STORAGE_LEGACY_NEON_READ_FALLBACK', true)
         && object_storage_configured('neon');
 }
-
 function object_storage_is_missing(\Aws\Exception\AwsException $error): bool
 {
     return $error->getStatusCode() === 404
@@ -690,10 +818,10 @@ function neon_s3_client(): \Aws\S3\S3Client
 
 function neon_storage_bucket(): string
 {
+    if (object_storage_provider() === 'local') return 'local-filesystem';
     $config = object_storage_connection_config(object_storage_provider());
     return (string) $config['bucket'];
 }
-
 function object_storage_config_diagnostics(): array
 {
     try {
@@ -701,6 +829,15 @@ function object_storage_config_diagnostics(): array
     } catch (Throwable $error) {
         return ['provider' => 'invalid', 'missing' => [], 'sdk_available' => class_exists(\Aws\S3\S3Client::class)];
     }
+    if ($provider === 'local') {
+        try {
+            $root = local_object_storage_root();
+            return ['provider' => 'local', 'missing' => [], 'sdk_available' => false, 'local_root_ready' => is_writable($root)];
+        } catch (Throwable $error) {
+            return ['provider' => 'local', 'missing' => ['LOCAL_OBJECT_STORAGE_PATH'], 'sdk_available' => false, 'local_root_ready' => false];
+        }
+    }
+
     $keys = $provider === 'neon'
         ? ['AWS_ENDPOINT_URL_S3', 'AWS_REGION', 'NEON_STORAGE_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']
         : ['OBJECT_STORAGE_ENDPOINT', 'OBJECT_STORAGE_REGION', 'OBJECT_STORAGE_BUCKET', 'OBJECT_STORAGE_ACCESS_KEY_ID', 'OBJECT_STORAGE_SECRET_ACCESS_KEY'];
@@ -717,6 +854,8 @@ function object_storage_config_diagnostics(): array
 
 function neon_storage_probe(): bool
 {
+    if (object_storage_provider() === 'local') return object_storage_configured('local');
+
     $diagnostics = object_storage_config_diagnostics();
     try {
         neon_s3_client()->headBucket(['Bucket' => neon_storage_bucket()]);
@@ -739,6 +878,23 @@ function neon_storage_put(string $key, string $filename, string $contentType): v
     if (!preg_match('#^(media|packages)/[a-f0-9]{32}\.[a-z0-9]{2,8}$#', $key)) {
         throw new RuntimeException('Invalid storage object key.');
     }
+    if (object_storage_provider() === 'local') {
+        $destination = local_object_storage_path($key);
+        $temporary = tempnam(dirname($destination), '.hendy-upload-');
+        if (!is_string($temporary) || !copy($filename, $temporary)) {
+            if (is_string($temporary) && is_file($temporary)) @unlink($temporary);
+            throw new RuntimeException('Could not write local storage object.');
+        }
+        if (!@rename($temporary, $destination)) {
+            if (is_file($destination) && !is_link($destination)) @unlink($destination);
+            if (!@rename($temporary, $destination)) {
+                @unlink($temporary);
+                throw new RuntimeException('Could not finalize local storage object.');
+            }
+        }
+        return;
+    }
+
     neon_s3_client()->putObject([
         'Bucket' => neon_storage_bucket(),
         'Key' => $key,
@@ -750,7 +906,13 @@ function neon_storage_put(string $key, string $filename, string $contentType): v
 
 function neon_storage_exists(string $key): bool
 {
-    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\.[a-z0-9]{2,8}$#', $key)) return false;
+    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#', $key)) return false;
+
+    if (object_storage_provider() === 'local') {
+        $path = local_object_storage_path($key, false);
+        return is_file($path) && is_readable($path) && !is_link($path);
+    }
+
     try {
         neon_s3_client()->headObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
         return true;
@@ -770,11 +932,26 @@ function neon_storage_exists(string $key): bool
     }
 }
 
-function neon_storage_get(string $key): \Aws\Result
+
+function neon_storage_get(string $key): array|\Aws\Result
 {
-    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\.[a-z0-9]{2,8}$#', $key)) {
+    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#', $key)) {
         throw new RuntimeException('Invalid storage object key.');
     }
+
+    if (object_storage_provider() === 'local') {
+        $path = local_object_storage_path($key, false);
+        if (!is_file($path) || !is_readable($path) || is_link($path)) {
+            throw new RuntimeException('Local storage object was not found.');
+        }
+        $mime = function_exists('finfo_open') ? (new finfo(FILEINFO_MIME_TYPE))->file($path) : false;
+        return [
+            'Body' => new HendyLocalStorageBody($path),
+            'ContentLength' => (int)(filesize($path) ?: 0),
+            'ContentType' => is_string($mime) && $mime !== '' ? $mime : 'application/octet-stream',
+        ];
+    }
+
     try {
         return neon_s3_client()->getObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
     } catch (\Aws\Exception\AwsException $error) {
@@ -785,6 +962,7 @@ function neon_storage_get(string $key): \Aws\Result
         ]);
     }
 }
+
 
 function neon_auth_bearer_token(): ?string
 {

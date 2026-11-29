@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.xampp.example
 .env.local
 .env.*.local
 

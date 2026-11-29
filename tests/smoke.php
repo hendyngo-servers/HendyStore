@@ -67,7 +67,49 @@ foreach ($domainEnvBefore as $key => [$wasSet, $oldValue, $processValue]) {
 }
 $_SERVER = $serverBefore;
 
+// Local isolation must ignore inherited production endpoints and object-store credentials.
+putenv('HENDY_LOCAL_ISOLATED_MODE=true');
+putenv('DATABASE_URL=postgresql://production_user:production_password@production.example.test:5432/production');
+putenv('DB_DSN=pgsql:host=production.example.test;dbname=production');
+putenv('OBJECT_STORAGE_PROVIDER=r2');
+putenv('OBJECT_STORAGE_ENDPOINT=https://production.example.test');
+putenv('OBJECT_STORAGE_BUCKET=production-bucket');
+putenv('OBJECT_STORAGE_ACCESS_KEY_ID=production-key');
+putenv('OBJECT_STORAGE_SECRET_ACCESS_KEY=production-secret');
+putenv('NEON_AUTH_BASE_URL=https://production-auth.example.test');
+putenv('NEON_DATA_API_URL=https://production-data.example.test/rest/v1');
+putenv('APP_URL=https://hendystore.onrender.com');
+putenv('HENDY_LOCAL_APP_URL=http://localhost/HendyStore-test');
+putenv('LOCAL_OBJECT_STORAGE_PATH='.$tempRoot.'/objects');
+
+if (env_value('DATABASE_URL') !== null || env_value('NEON_AUTH_BASE_URL') !== null
+    || env_value('NEON_DATA_API_URL') !== null || object_storage_provider() !== 'local'
+    || object_storage_legacy_neon_fallback_enabled()) {
+    throw new RuntimeException('Local isolation must block production database, auth and object-storage configuration.');
+}
+if (app_base_url() !== 'http://localhost/HendyStore-test') {
+    throw new RuntimeException('Local isolation must ignore a production APP_URL.');
+}
+
 $db=store_db();
+if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+    throw new RuntimeException('Local isolation must always select SQLite.');
+}
+if (!neon_storage_probe()) throw new RuntimeException('Local filesystem object storage probe failed.');
+
+$localObjectKey = 'media/' . str_repeat('a', 32) . '.png';
+$localSource = $tempRoot . '/local-object-source.bin';
+file_put_contents($localSource, 'hendy-local-object-test');
+neon_storage_put($localObjectKey, $localSource, 'application/octet-stream');
+if (!neon_storage_exists($localObjectKey)) throw new RuntimeException('Local object storage did not persist the test object.');
+$localObject = neon_storage_get($localObjectKey);
+$localBody = $localObject['Body'] ?? null;
+if (!is_object($localBody) || !method_exists($localBody, 'read') || $localBody->read(128) !== 'hendy-local-object-test') {
+    throw new RuntimeException('Local object storage read did not return the original content.');
+}
+$localObjectPath = local_object_storage_path($localObjectKey, false);
+if (!is_file($localObjectPath) || !unlink($localObjectPath)) throw new RuntimeException('Local object storage cleanup failed.');
+
 [$mysqlDsn, $mysqlUser, $mysqlPassword] = database_url_to_pdo('mysql://hendy_user:secret%40value@mysql.example.test:3306/hendy_store');
 if ($mysqlDsn !== 'mysql:host=mysql.example.test;port=3306;dbname=hendy_store;charset=utf8mb4'
     || $mysqlUser !== 'hendy_user' || $mysqlPassword !== 'secret@value') {
