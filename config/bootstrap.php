@@ -675,7 +675,9 @@ function object_storage_provider(): string
         throw new RuntimeException('OBJECT_STORAGE_PROVIDER must be one of neon, cloudfly, r2 or s3. The local provider requires HENDY_LOCAL_ISOLATED_MODE=true.');
     }
     return $provider;
-}/**
+}
+
+/**
  * Resolve one S3-compatible provider without exposing credentials to callers.
  * CloudFly's official endpoint/region/signature settings are documented at
  * https://cloudfly.vn/docs/object-storage/huong-dan-su-dung-api-de-ket-noi-object-storage
@@ -914,7 +916,7 @@ function neon_storage_exists(string $key): bool
     try {
         neon_s3_client()->headObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
         return true;
-    } catch (\\Aws\\Exception\\AwsException $error) {
+    } catch (\Aws\Exception\AwsException $error) {
         if (!object_storage_is_missing($error)) throw $error;
         if (!object_storage_legacy_neon_fallback_enabled()) return false;
         try {
@@ -923,7 +925,7 @@ function neon_storage_exists(string $key): bool
                 'Key' => $key,
             ]);
             return true;
-        } catch (\\Aws\\Exception\\AwsException $legacyError) {
+        } catch (\Aws\Exception\AwsException $legacyError) {
             if (object_storage_is_missing($legacyError)) return false;
             throw $legacyError;
         }
@@ -931,7 +933,7 @@ function neon_storage_exists(string $key): bool
 }
 
 
-function neon_storage_get(string $key): array|\\Aws\\Result
+function neon_storage_get(string $key): array|\Aws\Result
 {
     if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#', $key)) {
         throw new RuntimeException('Invalid storage object key.');
@@ -952,7 +954,7 @@ function neon_storage_get(string $key): array|\\Aws\\Result
 
     try {
         return neon_s3_client()->getObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
-    } catch (\\Aws\\Exception\\AwsException $error) {
+    } catch (\Aws\Exception\AwsException $error) {
         if (!object_storage_is_missing($error) || !object_storage_legacy_neon_fallback_enabled()) throw $error;
         return object_storage_s3_client('neon')->getObject([
             'Bucket' => (string) env_value('NEON_STORAGE_BUCKET', ''),
