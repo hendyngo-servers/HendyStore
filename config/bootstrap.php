@@ -904,11 +904,17 @@ function neon_storage_put(string $key, string $filename, string $contentType): v
 
 function neon_storage_exists(string $key): bool
 {
-    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\.[a-z0-9]{2,8}$#', $key)) return false;
+    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#', $key)) return false;
+
+    if (object_storage_provider() === 'local') {
+        $path = local_object_storage_path($key, false);
+        return is_file($path) && is_readable($path) && !is_link($path);
+    }
+
     try {
         neon_s3_client()->headObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
         return true;
-    } catch (\Aws\Exception\AwsException $error) {
+    } catch (\\Aws\\Exception\\AwsException $error) {
         if (!object_storage_is_missing($error)) throw $error;
         if (!object_storage_legacy_neon_fallback_enabled()) return false;
         try {
@@ -917,15 +923,20 @@ function neon_storage_exists(string $key): bool
                 'Key' => $key,
             ]);
             return true;
-        } catch (\Aws\Exception\AwsException $legacyError) {
+        } catch (\\Aws\\Exception\\AwsException $legacyError) {
             if (object_storage_is_missing($legacyError)) return false;
             throw $legacyError;
         }
     }
 }
 
+
 function neon_storage_get(string $key): array|\\Aws\\Result
 {
+    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\\.[a-z0-9]{2,8}$#', $key)) {
+        throw new RuntimeException('Invalid storage object key.');
+    }
+
     if (object_storage_provider() === 'local') {
         $path = local_object_storage_path($key, false);
         if (!is_file($path) || !is_readable($path) || is_link($path)) {
@@ -939,17 +950,9 @@ function neon_storage_get(string $key): array|\\Aws\\Result
         ];
     }
 
-    if (!preg_match('#^(media|packages)/[a-f0-9]{32}\.[a-z0-9]{2,8}$#', $key)) {
-        throw new RuntimeException('Invalid storage object key.');
-    }
-    if (object_storage_provider() === 'local') {
-        $path = local_object_storage_path($key, false);
-        return is_file($path) && is_readable($path) && !is_link($path);
-    }
-
     try {
         return neon_s3_client()->getObject(['Bucket' => neon_storage_bucket(), 'Key' => $key]);
-    } catch (\Aws\Exception\AwsException $error) {
+    } catch (\\Aws\\Exception\\AwsException $error) {
         if (!object_storage_is_missing($error) || !object_storage_legacy_neon_fallback_enabled()) throw $error;
         return object_storage_s3_client('neon')->getObject([
             'Bucket' => (string) env_value('NEON_STORAGE_BUCKET', ''),
@@ -957,6 +960,7 @@ function neon_storage_get(string $key): array|\\Aws\\Result
         ]);
     }
 }
+
 
 function neon_auth_bearer_token(): ?string
 {
